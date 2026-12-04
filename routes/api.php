@@ -173,6 +173,8 @@ Route::prefix('presentation/andalan/workforce')->group(function () {
     Route::delete('/super-admin/assets/{id}', [AndalanWorkforceController::class, 'deleteSuperAdminAsset'])->whereNumber('id');
     Route::post('/super-admin/assets/{assetId}/assign', [AndalanWorkforceController::class, 'assignSuperAdminAsset'])->whereNumber('assetId');
     Route::post('/super-admin/assets/{assetId}/transfer', [AndalanWorkforceController::class, 'transferSuperAdminAsset'])->whereNumber('assetId');
+    Route::post('/super-admin/assets/{id}/audit', [AndalanWorkforceController::class, 'auditSuperAdminAsset'])->whereNumber('id');
+    Route::get('/super-admin/assets/{id}/audit-history', [AndalanWorkforceController::class, 'auditHistorySuperAdminAsset'])->whereNumber('id');
     Route::get('/super-admin/assets/{user}/scan/{assetCode}', [AndalanWorkforceController::class, 'scanSuperAdminAsset']);
     Route::get('/admin/{user}/payroll', [AndalanWorkforceController::class, 'adminPayroll']);
     Route::get('/admin/{user}/training', [AndalanWorkforceController::class, 'adminTraining']);
@@ -548,6 +550,7 @@ Route::middleware('auth:sanctum')->prefix('approval-history')->group(function ()
             Route::put('/{id}', [AssetController::class, 'update']);
             Route::delete('/{id}', [AssetController::class, 'destroy']);
             Route::post('/{id}/assign', [AssetController::class, 'assign']);
+            Route::post('/{id}/transfer', [AssetController::class, 'transfer']);
             Route::put('/assignments/{assignmentId}/return', [AssetController::class, 'returnAsset']);
             Route::put('/assignments/{assignmentId}/approve', [AssetController::class, 'approveAssignment']);
             Route::put('/assignments/{assignmentId}/reject', [AssetController::class, 'rejectAssignment']);

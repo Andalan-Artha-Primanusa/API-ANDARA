@@ -202,7 +202,7 @@ class AndalanWorkforceController extends Controller
             ->join('andalan_assets as assets', 'assets.id', '=', 'assignments.asset_id')
             ->where('assignments.employee_id', $identity['employee_id'])
             ->orderByDesc('assignments.created_at')
-            ->select(['assignments.*', 'assets.asset_code', 'assets.name', 'assets.category', 'assets.serial_number', 'assets.status as asset_status'])
+            ->select(['assignments.*', 'assets.asset_code', 'assets.name', 'assets.category', 'assets.serial_number', 'assets.project_id', 'assets.active_date', 'assets.lifetime', 'assets.status as asset_status'])
             ->get();
         return ApiResponse::success('ANDALAN employee assets', $items);
     }
@@ -211,10 +211,14 @@ class AndalanWorkforceController extends Controller
     {
         $validated = $request->validate([
             'asset_code' => ['required', 'string', 'max:100'], 'name' => ['required', 'string', 'max:255'],
-            'category' => ['nullable', 'string', 'max:100'], 'serial_number' => ['nullable', 'string', 'max:255'],
+            'category' => ['nullable', 'string', 'max:100'], 'serial_number' => ['nullable', 'string', 'max:255'], 'project_id' => ['nullable', 'string', 'max:100'],
+            'active_date' => ['nullable', 'date'], 'lifetime' => ['nullable', 'numeric', 'min:0.1', 'max:100'],
+            'status' => ['nullable', 'in:available,assigned,maintenance,retired'],
             'notes' => ['nullable', 'string', 'max:2000'],
         ]);
-        $id = DB::table('andalan_assets')->insertGetId([...$validated, 'status' => 'available', 'created_at' => now(), 'updated_at' => now()]);
+        $validated['active_date'] = $validated['active_date'] ?? now()->toDateString();
+        $validated['lifetime'] = $validated['lifetime'] ?? $this->defaultAssetLifetime($validated['category'] ?? null, $validated['name'] ?? null);
+        $id = DB::table('andalan_assets')->insertGetId([...$validated, 'status' => $validated['status'] ?? 'available', 'created_at' => now(), 'updated_at' => now()]);
         return ApiResponse::success('Asset ANDARA berhasil dibuat', DB::table('andalan_assets')->find($id), 201);
     }
 
@@ -227,7 +231,8 @@ class AndalanWorkforceController extends Controller
     {
         $validated = $request->validate([
             'asset_code' => ['required', 'string', 'max:100'], 'name' => ['required', 'string', 'max:255'],
-            'category' => ['nullable', 'string', 'max:100'], 'serial_number' => ['nullable', 'string', 'max:255'],
+            'category' => ['nullable', 'string', 'max:100'], 'serial_number' => ['nullable', 'string', 'max:255'], 'project_id' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'active_date' => ['sometimes', 'nullable', 'date'], 'lifetime' => ['sometimes', 'nullable', 'numeric', 'min:0.1', 'max:100'],
             'status' => ['nullable', 'in:available,assigned,maintenance,retired'], 'notes' => ['nullable', 'string', 'max:2000'],
             'actor_user_id' => ['required', 'string', 'max:255'],
         ]);
@@ -240,8 +245,8 @@ class AndalanWorkforceController extends Controller
 
     public function superAdminAssets(string $user): JsonResponse
     {
-        if (!$this->superAdminAccount($user)) {
-            return ApiResponse::error('Akses khusus Super Admin.', null, 403);
+        if (!$this->activeLegacyAccount($user)) {
+            return ApiResponse::error('Akun tidak aktif atau tidak ditemukan.', null, 403);
         }
 
         $items = DB::table('andalan_assets as assets')
@@ -274,11 +279,15 @@ class AndalanWorkforceController extends Controller
             'name' => ['required', 'string', 'max:255'],
             'category' => ['nullable', 'string', 'max:100'],
             'serial_number' => ['nullable', 'string', 'max:255'],
+            'project_id' => ['nullable', 'string', 'max:100'],
+            'active_date' => ['nullable', 'date'],
+            'lifetime' => ['nullable', 'numeric', 'min:0.1', 'max:100'],
+            'status' => ['nullable', 'in:available,assigned,maintenance,retired'],
             'notes' => ['nullable', 'string', 'max:2000'],
         ]);
 
-        if (!$this->superAdminAccount($validated['user_id'])) {
-            return ApiResponse::error('Akses khusus Super Admin.', null, 403);
+        if (!$this->activeLegacyAccount($validated['user_id'])) {
+            return ApiResponse::error('Akun tidak aktif atau tidak ditemukan.', null, 403);
         }
 
         $assetCode = trim((string) ($validated['asset_code'] ?? ''));
@@ -293,8 +302,11 @@ class AndalanWorkforceController extends Controller
             'name' => $validated['name'],
             'category' => $validated['category'] ?? null,
             'serial_number' => $validated['serial_number'] ?? null,
+            'project_id' => $validated['project_id'] ?? null,
+            'active_date' => $validated['active_date'] ?? now()->toDateString(),
+            'lifetime' => $validated['lifetime'] ?? $this->defaultAssetLifetime($validated['category'] ?? null, $validated['name'] ?? null),
             'notes' => $validated['notes'] ?? null,
-            'status' => 'available',
+            'status' => $validated['status'] ?? 'available',
             'created_at' => now(),
             'updated_at' => now(),
         ]);
@@ -370,6 +382,21 @@ class AndalanWorkforceController extends Controller
             'assignment' => $assignment,
             'barcode_value' => 'ANDARA-ASSET:' . $asset->asset_code,
         ]);
+    }
+
+    public function auditSuperAdminAsset(Request $request, int $id): JsonResponse
+    {
+        $data = $request->validate(['user_id' => ['required', 'string'], 'location' => ['nullable', 'string', 'max:255'], 'status' => ['nullable', 'string', 'max:50'], 'notes' => ['nullable', 'string', 'max:2000']]);
+        if (!$this->superAdminAccount($data['user_id'])) return ApiResponse::error('Akses khusus Super Admin.', null, 403);
+        if (!DB::table('andalan_assets')->where('id', $id)->exists()) return ApiResponse::error('Asset tidak ditemukan.', null, 404);
+        $auditId = DB::table('andalan_asset_audits')->insertGetId(['asset_id' => $id, 'audited_by' => $data['user_id'], 'audited_at' => now(), 'location' => $data['location'] ?? null, 'status' => $data['status'] ?? 'audited', 'notes' => $data['notes'] ?? null, 'created_at' => now(), 'updated_at' => now()]);
+        return ApiResponse::success('Audit asset tersimpan', DB::table('andalan_asset_audits')->find($auditId), 201);
+    }
+
+    public function auditHistorySuperAdminAsset(Request $request, int $id): JsonResponse
+    {
+        if (!$this->superAdminAccount((string) $request->query('user_id', $request->user()?->id))) return ApiResponse::error('Akses khusus Super Admin.', null, 403);
+        return ApiResponse::success('Riwayat audit asset', DB::table('andalan_asset_audits')->where('asset_id', $id)->orderByDesc('audited_at')->limit(100)->get());
     }
 
     public function assignAsset(Request $request, int $assetId): JsonResponse
@@ -599,6 +626,20 @@ class AndalanWorkforceController extends Controller
         return ApiResponse::success('ANDALAN admin documents', DB::table('andalan_documents')->orderByDesc('issued_at')->orderByDesc('id')->limit(500)->get());
     }
 
+    private function defaultAssetLifetime(?string $category, ?string $name): ?float
+    {
+        $value = strtolower(trim(($category ?? '') . ' ' . ($name ?? '')));
+
+        return match (true) {
+            str_contains($value, 'starlink') => 4.0,
+            str_contains($value, 'laptop') => 3.5,
+            str_contains($value, 'batre'), str_contains($value, 'battery') => 1.5,
+            str_contains($value, 'ht'), str_contains($value, 'handy talky'), str_contains($value, 'handheld') => 3.0,
+            str_contains($value, 'rig') => 3.0,
+            default => null,
+        };
+    }
+
     private function identity(string $user): ?array
     {
         $login = trim($user);
@@ -623,6 +664,12 @@ class AndalanWorkforceController extends Controller
     {
         $account = $this->legacyAccount($user);
         return $account && (bool) $account->isActiveUser && (int) $account->UserRoleID === 1 ? $account : null;
+    }
+
+    private function activeLegacyAccount(string $user): ?object
+    {
+        $account = $this->legacyAccount($user);
+        return $account && (bool) $account->isActiveUser ? $account : null;
     }
 
     private function workforceAdminAccount(string $user): ?object

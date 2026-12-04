@@ -19,11 +19,16 @@ class Asset extends Model
         'purchase_date',
         'purchase_price',
         'notes',
+        'project_id',
+        'active_date',
+        'lifetime',
     ];
 
     protected $casts = [
         'purchase_date' => 'date',
         'purchase_price' => 'decimal:2',
+        'active_date' => 'date',
+        'lifetime' => 'decimal:2',
     ];
 
     public function assignments(): HasMany

@@ -12,6 +12,7 @@ use App\Services\ApprovalFlowService;
 use App\Services\CompanyScopeService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class AssetController extends Controller
 {
@@ -82,7 +83,13 @@ class AssetController extends Controller
             'purchase_date' => 'nullable|date',
             'purchase_price' => 'nullable|numeric|min:0',
             'notes' => 'nullable|string',
+            'project_id' => 'nullable|string|max:100',
+            'active_date' => 'nullable|date',
+            'lifetime' => 'nullable|numeric|min:0.1|max:100',
         ]);
+
+        $validated['active_date'] = $validated['active_date'] ?? now()->toDateString();
+        $validated['lifetime'] = $validated['lifetime'] ?? $this->defaultLifetime($validated['category'] ?? null, $validated['name'] ?? null);
 
         $validated['company_id'] = $validated['company_id'] ?? app(CompanyScopeService::class)->selectedCompanyId($request);
 
@@ -150,11 +157,28 @@ class AssetController extends Controller
             'purchase_date' => 'sometimes|nullable|date',
             'purchase_price' => 'sometimes|numeric|min:0',
             'notes' => 'sometimes|nullable|string',
+            'project_id' => 'sometimes|nullable|string|max:100',
+            'active_date' => 'sometimes|nullable|date',
+            'lifetime' => 'sometimes|nullable|numeric|min:0.1|max:100',
         ]);
 
         $asset->update($validated);
 
         return ApiResponse::success('Asset updated successfully', $asset->fresh());
+    }
+
+    private function defaultLifetime(?string $category, ?string $name): ?float
+    {
+        $value = strtolower(trim(($category ?? '') . ' ' . ($name ?? '')));
+
+        return match (true) {
+            str_contains($value, 'starlink') => 4.0,
+            str_contains($value, 'laptop') => 3.5,
+            str_contains($value, 'batre'), str_contains($value, 'battery') => 1.5,
+            str_contains($value, 'ht'), str_contains($value, 'handy talky'), str_contains($value, 'handheld') => 3.0,
+            str_contains($value, 'rig') => 3.0,
+            default => null,
+        };
     }
 
     public function destroy(Request $request, int $id): JsonResponse
@@ -250,7 +274,7 @@ class AssetController extends Controller
         }
 
         return ApiResponse::success('Asset assigned successfully', $assignment->load([
-            'asset:id,code,name,brand,model', 
+            'asset:id,code,name,brand,model,project_id',
             'employee:id,user_id,employee_code,department_id,position_id',
             'employee.user:id,name,email',
             'employee.user.profile:id,user_id,profile_photo_path',
@@ -260,6 +284,57 @@ class AssetController extends Controller
             'assignedBy.profile:id,user_id,profile_photo_path',
             'approvalFlow.steps.role', 
             'approvalFlow.steps.user'
+        ]), 201);
+    }
+
+    public function transfer(Request $request, int $id): JsonResponse
+    {
+        $user = $request->user();
+
+        if (!$user->hasPermission('asset.assign')) {
+            return ApiResponse::error('Forbidden', 'No permission', 403);
+        }
+
+        $validated = $request->validate([
+            'employee_id' => 'required|exists:employees,id',
+            'assignment_note' => 'nullable|string',
+        ]);
+
+        $query = InventoryAsset::query();
+        app(CompanyScopeService::class)->applyEmployeeScope($query, $request);
+        $asset = $query->find($id);
+        if (!$asset) return ApiResponse::error('Asset not found', null, 404);
+        if ($asset->status === 'retired') return ApiResponse::error('Asset is retired', null, 400);
+        if (!app(CompanyScopeService::class)->canAccessEmployeeCompany((int) $validated['employee_id'], $request->user())) {
+            return ApiResponse::error('Forbidden', null, 403);
+        }
+
+        $current = InventoryAssetAssignment::where('asset_id', $asset->id)->where('status', 'assigned')->latest('id')->first();
+        if (!$current) return ApiResponse::error('Asset is not currently assigned', null, 400);
+        if ((int) $current->employee_id === (int) $validated['employee_id']) {
+            return ApiResponse::error('Asset is already assigned to this employee', null, 400);
+        }
+
+        $assignment = DB::transaction(function () use ($asset, $current, $validated, $user) {
+            $current->update(['status' => 'returned', 'returned_at' => now(), 'return_note' => 'Asset dipindahkan']);
+            $newAssignment = InventoryAssetAssignment::create([
+                'asset_id' => $asset->id,
+                'employee_id' => $validated['employee_id'],
+                'assigned_by' => $user->id,
+                'assigned_at' => now(),
+                'status' => 'assigned',
+                'assignment_note' => $validated['assignment_note'] ?? null,
+            ]);
+            $asset->update(['status' => 'assigned']);
+            return $newAssignment;
+        });
+
+        return ApiResponse::success('Asset berhasil dipindahkan', $assignment->load([
+            'asset:id,code,name,brand,model,project_id,active_date,lifetime',
+            'employee:id,user_id,employee_code,department_id,position_id',
+            'employee.user:id,name,email',
+            'employee.department:id,name',
+            'employee.position:id,name',
         ]), 201);
     }
 
@@ -288,7 +363,7 @@ class AssetController extends Controller
             }
 
             return ApiResponse::success('Asset assignment approved', $result['model']->fresh([
-                'asset:id,code,name,brand,model', 
+                'asset:id,code,name,brand,model,project_id',
                 'employee:id,user_id,employee_code,department_id,position_id',
                 'employee.user:id,name,email',
                 'employee.user.profile:id,user_id,profile_photo_path',
@@ -329,7 +404,7 @@ class AssetController extends Controller
             $assignment->asset->update(['status' => 'available']);
 
             return ApiResponse::success('Asset assignment rejected', $result['model']->fresh([
-                'asset:id,code,name,brand,model', 
+                'asset:id,code,name,brand,model,project_id',
                 'employee:id,user_id,employee_code,department_id,position_id',
                 'employee.user:id,name,email',
                 'employee.user.profile:id,user_id,profile_photo_path',
@@ -401,7 +476,7 @@ class AssetController extends Controller
         }
 
         return ApiResponse::success('Asset returned successfully', $assignment->fresh([
-            'asset:id,code,name,brand,model', 
+            'asset:id,code,name,brand,model,project_id',
             'employee:id,user_id,employee_code,department_id,position_id',
             'employee.user:id,name,email',
             'employee.user.profile:id,user_id,profile_photo_path',
