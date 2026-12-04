@@ -198,11 +198,27 @@ class AndalanWorkforceController extends Controller
     {
         $identity = $this->identity($user);
         if (!$identity) return ApiResponse::error('Legacy user not found', null, 404);
+
+        $assetColumns = [
+            'assignments.*',
+            'assets.asset_code',
+            'assets.name',
+            'assets.category',
+            'assets.serial_number',
+            'assets.status as asset_status',
+        ];
+
+        foreach (['project_id', 'active_date', 'lifetime'] as $column) {
+            if (Schema::hasColumn('andalan_assets', $column)) {
+                $assetColumns[] = "assets.{$column}";
+            }
+        }
+
         $items = DB::table('andalan_asset_assignments as assignments')
             ->join('andalan_assets as assets', 'assets.id', '=', 'assignments.asset_id')
             ->where('assignments.employee_id', $identity['employee_id'])
             ->orderByDesc('assignments.created_at')
-            ->select(['assignments.*', 'assets.asset_code', 'assets.name', 'assets.category', 'assets.serial_number', 'assets.project_id', 'assets.active_date', 'assets.lifetime', 'assets.status as asset_status'])
+            ->select($assetColumns)
             ->get();
         return ApiResponse::success('ANDALAN employee assets', $items);
     }

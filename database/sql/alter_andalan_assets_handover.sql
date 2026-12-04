@@ -5,8 +5,10 @@ IF COL_LENGTH('andalan_assets', 'department_name') IS NULL ALTER TABLE andalan_a
 IF COL_LENGTH('andalan_assets', 'branch_name') IS NULL ALTER TABLE andalan_assets ADD branch_name NVARCHAR(255) NULL;
 IF COL_LENGTH('andalan_assets', 'handed_over_by') IS NULL ALTER TABLE andalan_assets ADD handed_over_by NVARCHAR(255) NULL;
 IF COL_LENGTH('andalan_assets', 'received_by') IS NULL ALTER TABLE andalan_assets ADD received_by NVARCHAR(255) NULL;
+IF COL_LENGTH('andalan_assets', 'project_id') IS NULL ALTER TABLE andalan_assets ADD project_id NVARCHAR(100) NULL;
 IF COL_LENGTH('andalan_assets', 'active_date') IS NULL ALTER TABLE andalan_assets ADD active_date DATE NULL;
 IF COL_LENGTH('andalan_assets', 'lifetime') IS NULL ALTER TABLE andalan_assets ADD lifetime DECIMAL(5,2) NULL;
+IF COL_LENGTH('assets', 'project_id') IS NULL ALTER TABLE assets ADD project_id NVARCHAR(100) NULL;
 IF COL_LENGTH('assets', 'active_date') IS NULL ALTER TABLE assets ADD active_date DATE NULL;
 IF COL_LENGTH('assets', 'lifetime') IS NULL ALTER TABLE assets ADD lifetime DECIMAL(5,2) NULL;
 
