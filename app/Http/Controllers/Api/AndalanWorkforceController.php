@@ -234,7 +234,17 @@ class AndalanWorkforceController extends Controller
         ]);
         $validated['active_date'] = $validated['active_date'] ?? now()->toDateString();
         $validated['lifetime'] = $validated['lifetime'] ?? $this->defaultAssetLifetime($validated['category'] ?? null, $validated['name'] ?? null);
-        $id = DB::table('andalan_assets')->insertGetId([...$validated, 'status' => $validated['status'] ?? 'available', 'created_at' => now(), 'updated_at' => now()]);
+        $assetData = [
+            'asset_code' => $validated['asset_code'],
+            'name' => $validated['name'],
+            'category' => $validated['category'] ?? null,
+            'serial_number' => $validated['serial_number'] ?? null,
+            'status' => $validated['status'] ?? 'available',
+            'notes' => $validated['notes'] ?? null,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ] + $this->optionalAssetColumns($validated);
+        $id = DB::table('andalan_assets')->insertGetId($assetData);
         return ApiResponse::success('Asset ANDARA berhasil dibuat', DB::table('andalan_assets')->find($id), 201);
     }
 
@@ -255,7 +265,16 @@ class AndalanWorkforceController extends Controller
         if (!$this->superAdminAccount($validated['actor_user_id'])) return ApiResponse::error('Akses khusus Super Admin.', null, 403);
         if (!DB::table('andalan_assets')->where('id', $id)->exists()) return ApiResponse::error('Asset tidak ditemukan', null, 404);
         unset($validated['actor_user_id']);
-        DB::table('andalan_assets')->where('id', $id)->update([...$validated, 'updated_at' => now()]);
+        $assetData = [
+            'asset_code' => $validated['asset_code'],
+            'name' => $validated['name'],
+            'category' => $validated['category'] ?? null,
+            'serial_number' => $validated['serial_number'] ?? null,
+            'status' => $validated['status'] ?? 'available',
+            'notes' => $validated['notes'] ?? null,
+            'updated_at' => now(),
+        ] + $this->optionalAssetColumns($validated);
+        DB::table('andalan_assets')->where('id', $id)->update($assetData);
         return ApiResponse::success('Asset ANDARA berhasil diperbarui', DB::table('andalan_assets')->find($id));
     }
 
@@ -313,19 +332,21 @@ class AndalanWorkforceController extends Controller
             } while (DB::table('andalan_assets')->where('asset_code', $assetCode)->exists());
         }
 
-        $id = DB::table('andalan_assets')->insertGetId([
+        $assetData = [
             'asset_code' => $assetCode,
             'name' => $validated['name'],
             'category' => $validated['category'] ?? null,
             'serial_number' => $validated['serial_number'] ?? null,
-            'project_id' => $validated['project_id'] ?? null,
-            'active_date' => $validated['active_date'] ?? now()->toDateString(),
-            'lifetime' => $validated['lifetime'] ?? $this->defaultAssetLifetime($validated['category'] ?? null, $validated['name'] ?? null),
             'notes' => $validated['notes'] ?? null,
             'status' => $validated['status'] ?? 'available',
             'created_at' => now(),
             'updated_at' => now(),
+        ] + $this->optionalAssetColumns([
+            ...$validated,
+            'active_date' => $validated['active_date'] ?? now()->toDateString(),
+            'lifetime' => $validated['lifetime'] ?? $this->defaultAssetLifetime($validated['category'] ?? null, $validated['name'] ?? null),
         ]);
+        $id = DB::table('andalan_assets')->insertGetId($assetData);
 
         $asset = DB::table('andalan_assets')->find($id);
         return ApiResponse::success('Asset ANDARA berhasil dibuat', [
@@ -640,6 +661,19 @@ class AndalanWorkforceController extends Controller
             return ApiResponse::success('ANDALAN admin documents', []);
         }
         return ApiResponse::success('ANDALAN admin documents', DB::table('andalan_documents')->orderByDesc('issued_at')->orderByDesc('id')->limit(500)->get());
+    }
+
+    private function optionalAssetColumns(array $data): array
+    {
+        $columns = [];
+
+        foreach (['project_id', 'active_date', 'lifetime'] as $column) {
+            if (Schema::hasColumn('andalan_assets', $column) && array_key_exists($column, $data)) {
+                $columns[$column] = $data[$column];
+            }
+        }
+
+        return $columns;
     }
 
     private function defaultAssetLifetime(?string $category, ?string $name): ?float
